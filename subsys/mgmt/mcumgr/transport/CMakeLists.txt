@@ -31,9 +31,9 @@ zephyr_library_sources_ifdef(CONFIG_MCUMGR_TRANSPORT_UDP
 zephyr_library_sources_ifdef(CONFIG_MCUMGR_TRANSPORT_ETHERNET
   src/smp_ethernet.c
 )
-zephyr_library_sources_ifdef(CONFIG_MCUMGR_TRANSPORT_SPI
-  src/smp_spi.c
-)
+if(CONFIG_MCUMGR_TRANSPORT_SPI OR CONFIG_MCUMGR_TRANSPORT_SPI_CLIENT)
+  zephyr_library_sources(src/smp_spi.c)
+endif()
 if(CONFIG_MCUMGR_TRANSPORT_I2C OR CONFIG_MCUMGR_TRANSPORT_I2C_CLIENT)
   zephyr_library_sources(src/smp_i2c.c)
 endif()

@@ -30,7 +30,9 @@ config MCUMGR_TRANSPORT_SPI_MTU
 	default 256
 	help
 	  Maximum size of a raw SMP chunk sent and received in one SPI
-	  transaction, in bytes.
+	  transaction, in bytes. Because the SPI peripheral arms fixed-size
+	  transfers, this value should match CONFIG_MCUMGR_TRANSPORT_SPI_CLIENT_MTU
+	  on the SPI controller.
 	  This value must satisfy the following relation:
 	  MCUMGR_TRANSPORT_SPI_MTU <= MCUMGR_TRANSPORT_NETBUF_SIZE
 
@@ -46,3 +48,48 @@ config MCUMGR_TRANSPORT_SPI_REASSEMBLY_TIMEOUT_MS
 	  appended to it.
 
 endif # MCUMGR_TRANSPORT_SPI
+
+menuconfig MCUMGR_TRANSPORT_SPI_CLIENT
+	bool "SPI controller MCUmgr SMP transport"
+	depends on MULTITHREADING && SPI && GPIO && SMP_CLIENT
+	depends on DT_HAS_ZEPHYR_SMP_SPI_CLIENT_ENABLED
+	select MCUMGR_TRANSPORT_REASSEMBLY
+	help
+	  Enables MCUmgr SMP transport over SPI in controller (client) mode.
+	  The device operates as an SPI controller and communicates with a
+	  remote peripheral running zephyr,smp-spi.
+
+if MCUMGR_TRANSPORT_SPI_CLIENT
+
+config MCUMGR_TRANSPORT_SPI_CLIENT_MTU
+	int "SPI client SMP MTU"
+	range 8 MCUMGR_TRANSPORT_NETBUF_SIZE
+	default 256
+	help
+	  Maximum size of a raw SMP chunk sent and received in one SPI client
+	  transaction, in bytes. Because the SPI peripheral arms fixed-size
+	  transfers, this value should match CONFIG_MCUMGR_TRANSPORT_SPI_MTU on
+	  the SPI peripheral.
+	  This value must satisfy the following relation:
+	  MCUMGR_TRANSPORT_SPI_CLIENT_MTU <= MCUMGR_TRANSPORT_NETBUF_SIZE
+
+config MCUMGR_TRANSPORT_SPI_CLIENT_DRDY_TIMEOUT_MS
+	int "SPI client response timeout (ms)"
+	range 100 60000
+	default 5000
+	help
+	  Maximum time in milliseconds to wait for a complete SMP response over
+	  SPI (including server flash erase operations). CONFIG_SMP_CMD_DEFAULT_LIFE_TIME
+	  on the SMP client should exceed this timeout.
+
+config MCUMGR_TRANSPORT_SPI_CLIENT_CHUNK_DELAY_MS
+	int "SPI client multi-chunk TX delay (ms)"
+	range 0 100
+	default 2
+	help
+	  Delay in milliseconds inserted between consecutive SPI write chunks
+	  when an outgoing SMP request exceeds MCUMGR_TRANSPORT_SPI_CLIENT_MTU.
+	  Gives the SPI peripheral workqueue time to re-arm its RX buffer before
+	  the next chunk is sent.
+
+endif # MCUMGR_TRANSPORT_SPI_CLIENT
