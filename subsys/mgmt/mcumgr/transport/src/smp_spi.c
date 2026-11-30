@@ -83,6 +83,7 @@ static struct smp_client_transport_entry smp_spi_client_transport = {
 
 static void smp_spi_callback(const struct device *dev, int result, void *userdata);
 static void smp_spi_work_handler(struct k_work *work);
+static int smp_spi_arm_transfer(void);
 static K_WORK_DEFINE(smp_spi_work, smp_spi_work_handler);
 
 static bool smp_spi_empty_header(const uint8_t *data)
@@ -106,11 +107,15 @@ static void smp_spi_data_ready_set(bool ready)
 	}
 }
 
-static int smp_spi_reassembly_collect(const uint8_t *data, uint16_t len)
+static int smp_spi_reassembly_collect(const uint8_t *data, uint16_t len, bool *req_completed)
 {
 	uint16_t chunk_len;
 	int expected;
 	int rc;
+
+	if (req_completed != NULL) {
+		*req_completed = false;
+	}
 
 	expected = smp_reassembly_expected(&smp_spi_transport);
 	if (len == 0) {
@@ -150,6 +155,8 @@ static int smp_spi_reassembly_collect(const uint8_t *data, uint16_t len)
 		rc = smp_reassembly_complete(&smp_spi_transport, false);
 		if (rc) {
 			LOG_ERR("SPI SMP reassembly complete failed: %d", rc);
+		} else if (req_completed != NULL) {
+			*req_completed = true;
 		}
 	} else if (rc < 0) {
 		LOG_ERR("SPI SMP reassembly collect failed: %d", rc);
@@ -170,16 +177,32 @@ static int smp_spi_tx_pkt(struct net_buf *nb)
 	if (nb->len > sizeof(tx_packet)) {
 		LOG_ERR("SPI SMP response too large: %u", nb->len);
 		ret = -EMSGSIZE;
+		k_mutex_unlock(&tx_lock);
 		goto out;
 	}
 
 	memcpy(tx_packet, nb->data, nb->len);
 	tx_len = nb->len;
 	tx_offset = 0;
+	k_mutex_unlock(&tx_lock);
+
+	/* Arm the SPI slave transfer with the prepared response chunk */
+	ret = smp_spi_arm_transfer();
+	if (ret < 0) {
+		LOG_ERR("Failed to arm SPI SMP response transfer: %d", ret);
+		k_mutex_lock(&tx_lock, K_FOREVER);
+		tx_len = 0;
+		tx_offset = 0;
+		tx_chunk_len = 0;
+		k_mutex_unlock(&tx_lock);
+		goto out;
+	}
+
+	k_mutex_lock(&tx_lock, K_FOREVER);
 	smp_spi_data_ready_set(true);
+	k_mutex_unlock(&tx_lock);
 
 out:
-	k_mutex_unlock(&tx_lock);
 	if (ret != 0) {
 		k_sem_give(&tx_done_sem);
 	}
@@ -210,9 +233,10 @@ static uint16_t smp_spi_prepare_tx_locked(void)
 	return chunk_len;
 }
 
-static void smp_spi_finish_tx(void)
+static bool smp_spi_finish_tx(void)
 {
 	bool drained = false;
+	bool tx_active;
 
 	k_mutex_lock(&tx_lock, K_FOREVER);
 
@@ -225,8 +249,10 @@ static void smp_spi_finish_tx(void)
 		tx_offset = 0;
 		drained = tx_chunk_len > 0;
 		tx_chunk_len = 0;
+		tx_active = false;
 		smp_spi_data_ready_set(false);
 	} else {
+		tx_active = true;
 		smp_spi_data_ready_set(true);
 	}
 
@@ -235,6 +261,8 @@ static void smp_spi_finish_tx(void)
 	if (drained) {
 		k_sem_give(&tx_done_sem);
 	}
+
+	return tx_active;
 }
 
 static int smp_spi_arm_transfer(void)
@@ -270,20 +298,33 @@ static void smp_spi_work_handler(struct k_work *work)
 {
 	uint16_t rx_len;
 	int ret;
+	bool req_pending = false;
+	bool tx_active = false;
 
 	ARG_UNUSED(work);
 
 	if (spi_completion_result < 0) {
 		LOG_ERR("SPI SMP transfer failed: %d", spi_completion_result);
+		k_mutex_lock(&tx_lock, K_FOREVER);
+		tx_active = tx_len > 0;
+		k_mutex_unlock(&tx_lock);
 	} else {
 		rx_len = MIN((uint16_t)spi_completion_result, (uint16_t)sizeof(rx_buf));
-		smp_spi_finish_tx();
-		(void)smp_spi_reassembly_collect(rx_buf, rx_len);
+		tx_active = smp_spi_finish_tx();
+		/* Completed requests will queue a response via smp_spi_tx_pkt(),
+		 * which arms the transfer with response data and sets DATA_READY.
+		 */
+		(void)smp_spi_reassembly_collect(rx_buf, rx_len, &req_pending);
 	}
 
-	ret = smp_spi_arm_transfer();
-	if (ret < 0) {
-		LOG_ERR("Failed to re-arm SPI SMP transfer: %d", ret);
+	/* Re-arm if there are further response chunks to send (tx_active),
+	 * or if no response is pending and we need to listen for the next request.
+	 */
+	if (tx_active || !req_pending) {
+		ret = smp_spi_arm_transfer();
+		if (ret < 0) {
+			LOG_ERR("Failed to re-arm SPI SMP transfer: %d", ret);
+		}
 	}
 }
 
