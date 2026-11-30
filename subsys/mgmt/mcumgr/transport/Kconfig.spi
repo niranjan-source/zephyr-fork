@@ -34,8 +34,15 @@ config MCUMGR_TRANSPORT_SPI_MTU
 	  This value must satisfy the following relation:
 	  MCUMGR_TRANSPORT_SPI_MTU <= MCUMGR_TRANSPORT_NETBUF_SIZE
 
-module = MCUMGR_TRANSPORT_SPI
-module-str = SPI MCUmgr SMP transport
-source "subsys/logging/Kconfig.template.log_config"
+config MCUMGR_TRANSPORT_SPI_REASSEMBLY_TIMEOUT_MS
+	int "SPI incomplete request timeout (ms)"
+	range 100 60000
+	default 1000
+	help
+	  A request that is split over several SPI transfers is dropped if the
+	  rest of it does not arrive within this time, for example because the
+	  controller rebooted or the data was corrupt. Without this, stale data
+	  would stay in the reassembly buffer and the next request would be
+	  appended to it.
 
 endif # MCUMGR_TRANSPORT_SPI
