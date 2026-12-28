@@ -254,6 +254,44 @@ callback styles, so it runs on either class of driver. In buffer mode the target
 driver's own buffer must be large enough to hold the largest response, since a
 response is read in one transaction.
 
+.. _mcumgr_smp_transport_spi:
+
+SPI
+***
+
+The MCUmgr SMP transport over SPI carries raw SMP packets without adding extra
+framing headers or CRC. The packet length is taken from the SMP header in the
+first chunk, unused bytes at the end of a transfer are zero-padded, and an
+all-zero header is ignored as an empty frame.
+
+The transport works in two roles, each selected by its own Kconfig option and
+devicetree compatible, and both can be enabled together. The peripheral
+(``zephyr,smp-spi``, :kconfig:option:`CONFIG_MCUMGR_TRANSPORT_SPI`) answers SMP
+requests as an SPI peripheral using :kconfig:option:`CONFIG_MCUMGR_TRANSPORT_SPI_MTU`
+byte transfers. The controller (``zephyr,smp-spi-client``,
+:kconfig:option:`CONFIG_MCUMGR_TRANSPORT_SPI_CLIENT`) acts as the SPI controller
+through the SMP client API using
+:kconfig:option:`CONFIG_MCUMGR_TRANSPORT_SPI_CLIENT_MTU` byte transfers. Since
+the peripheral arms fixed-size buffers, both MTU values should match and must
+not exceed :kconfig:option:`CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE`.
+
+Requests and responses larger than the MTU are split across multiple SPI
+transfers and reassembled into a message of up to
+:kconfig:option:`CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE` bytes. On the peripheral,
+an incomplete request that stays unfinished for
+:kconfig:option:`CONFIG_MCUMGR_TRANSPORT_SPI_REASSEMBLY_TIMEOUT_MS` is dropped.
+When a controller request spans several chunks, it waits
+:kconfig:option:`CONFIG_MCUMGR_TRANSPORT_SPI_CLIENT_CHUNK_DELAY_MS` between
+chunks so the peripheral can re-arm its receive buffer.
+
+Both sides require a ``data-ready-gpios`` signal. The peripheral asserts this
+line when a response chunk is armed, pulses it low between chunks while arming
+the next one, and clears it once the last chunk has been read and receive mode
+is re-armed. The controller waits up to
+:kconfig:option:`CONFIG_MCUMGR_TRANSPORT_SPI_CLIENT_DRDY_TIMEOUT_MS` for the
+data-ready signal to read the response and waits for it to go low before moving
+on.
+
 .. _mcumgr_smp_transport_ethernet:
 
 Raw Ethernet
